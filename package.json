@@ -1,10 +1,19 @@
 {
   "name": "telegram-subunlock-vip-bot",
-  "version": "1.0.0",
+  "version": "4.0.0",
   "private": true,
-  "description": "Telegram Sub Unlock, VIP and admin broadcast bot backed by Supabase",
+  "description": "Telegram Sub Unlock, randomized daily quota, VIP Pass, Group VIP marketplace, wallet and withdrawal bot",
   "main": "src/index.js",
-  "scripts": {"start":"node src/index.js", "check":"node --check src/index.js && node --check src/config.js && node --check src/db.js && node --check src/cashi.js && node --check src/handlers.js"},
-  "engines": {"node": ">=20"},
-  "dependencies": {"@supabase/supabase-js":"^2.49.1", "dotenv":"^16.4.7", "telegraf":"^4.16.3"}
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/config.js && node --check src/db.js && node --check src/cashi.js && node --check src/handlers.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "dotenv": "^16.4.7",
+    "telegraf": "^4.16.3"
+  }
 }
