@@ -72,13 +72,30 @@ const server=http.createServer(async(req,res)=>{
 (async()=>{
   const {error}=await db.from('members').select('telegram_id').limit(1);
   if(error) console.warn('Supabase check failed. Run sql/schema.sql first:',error.message);
-  await bot.launch({allowedUpdates:['message','callback_query','my_chat_member','chat_member','pre_checkout_query']});
+  try {
+    // Long polling requires exactly one running process for this bot token.
+    await bot.launch({allowedUpdates:['message','callback_query','my_chat_member','chat_member','pre_checkout_query']});
+  } catch (launchError) {
+    if (launchError?.response?.error_code === 409 || /terminated by other getUpdates request/i.test(launchError?.message || '')) {
+      console.error('TELEGRAM POLLING CONFLICT (409): another process is already polling this bot token. Stop other Railway replicas/services and any local/VPS bot process. Keep only ONE active replica.');
+    } else {
+      console.error('Telegram bot launch failed:', launchError);
+    }
+    process.exitCode = 1;
+    server.close();
+    return;
+  }
   // Expired-link cleanup and scheduled deletion worker for delivered content messages.
   setInterval(async()=>{try{const now=new Date().toISOString();const {error}=await db.from('links').delete().lt('expires_at',now).not('expires_at','is',null);if(error)console.error('expired-link cleanup failed',error.message);const {error:vipError}=await db.from('members').update({status:'regular'}).eq('status','vip').lt('vip_until',now);if(vipError)console.error('VIP expiry cleanup failed',vipError.message);const due=await db.from('scheduled_message_deletions').select('id,chat_id,message_id').is('deleted_at',null).lt('delete_at',now).limit(100);for(const item of due.data||[]){let done=false;try{await bot.telegram.deleteMessage(item.chat_id,item.message_id);done=true;}catch(e){const description=String(e.response?.description||e.message||'').toLowerCase();if(e.response?.error_code===400&&(/message to delete not found|message can't be deleted|message_id_invalid/.test(description)))done=true;else console.error('scheduled message deletion will retry',item.message_id,e.message);}if(done)await db.from('scheduled_message_deletions').update({deleted_at:now}).eq('id',item.id);}
 
   }catch(e){console.error('periodic cleanup failed',e.message);}},30*1000).unref();
   const port=Number(process.env.PORT||3000);server.listen(port,'0.0.0.0',()=>console.log(`HTTP webhook/health listening on ${port}`));
   console.log('Sub Unlock bot started.');
-})();
+})().catch((startupError) => {
+  console.error('Bot startup failed:', startupError);
+  process.exitCode = 1;
+  try { bot.stop('STARTUP_ERROR'); } catch {}
+  server.close();
+});
 process.once('SIGINT',()=>{bot.stop('SIGINT');server.close();});
 process.once('SIGTERM',()=>{bot.stop('SIGTERM');server.close();});
