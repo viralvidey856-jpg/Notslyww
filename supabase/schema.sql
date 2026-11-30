@@ -262,3 +262,32 @@ end;
 $$;
 revoke all on function public.settle_cashi_payment(text,bigint,jsonb) from public, anon, authenticated;
 grant execute on function public.settle_cashi_payment(text,bigint,jsonb) to service_role;
+
+
+-- Explicit privileges for the Railway backend using Supabase service_role.
+-- RLS remains enabled; service_role is trusted server-side and bypasses RLS.
+grant usage on schema public to service_role;
+grant all privileges on table
+  public.members,
+  public.links,
+  public.bot_settings,
+  public.broadcast_chats,
+  public.broadcast_logs,
+  public.scheduled_message_deletions,
+  public.activity_logs,
+  public.vip_packages,
+  public.vip_products,
+  public.payments,
+  public.vip_subscriptions,
+  public.donations,
+  public.spam_reports,
+  public.admin_audit_logs
+to service_role;
+
+grant usage, select on all sequences in schema public to service_role;
+
+-- Keep future tables/sequences created by the same SQL owner accessible to the bot.
+alter default privileges in schema public
+  grant all privileges on tables to service_role;
+alter default privileges in schema public
+  grant usage, select on sequences to service_role;
