@@ -1,6 +1,6 @@
 {
   "name": "telegram-subunlock-vip-bot",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": true,
   "description": "Telegram Sub Unlock, randomized daily quota, VIP Pass, Group VIP marketplace, wallet and withdrawal bot",
   "main": "src/index.js",
