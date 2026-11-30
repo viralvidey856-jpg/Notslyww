@@ -27,6 +27,7 @@ create table if not exists public.links (
   content_type text not null default 'text' check (content_type in ('text','media','media_text','link')),
   required_groups text[] not null default '{}',
   required_channels text[] not null default '{}',
+  required_socials jsonb not null default '[]'::jsonb,
   password_hash text,
   auto_delete_media boolean not null default false,
   expires_at timestamptz,
@@ -49,9 +50,19 @@ insert into public.bot_settings(key,value) values
  ('welcome_text',to_jsonb('Hi friend! Halo, welcome to bot.'::text)),
  ('join_required_text',to_jsonb('Silakan join channel atau grup terlebih dahulu, lalu tekan Cek Join.'::text)),
  ('join_buttons','[]'::jsonb),
- ('admin_contact',to_jsonb(''::text))
+ ('admin_contact',to_jsonb(''::text)),
+ ('pin_text',to_jsonb('📣 Join saluran resmi bot'::text)),
+ ('pin_telegram_url',to_jsonb(''::text)),
+ ('pin_website_url',to_jsonb(''::text)),
+ ('watermark_text',to_jsonb(''::text)),
+ ('watermark_url',to_jsonb(''::text))
 on conflict(key) do nothing;
 
+create table if not exists public.dashboard_pins (
+  chat_id bigint primary key,
+  message_id bigint not null,
+  updated_at timestamptz not null default now()
+);
 create table if not exists public.broadcast_chats (
   chat_id bigint primary key,
   chat_type text not null check (chat_type in ('group','supergroup','channel')),
@@ -199,6 +210,7 @@ create trigger payments_set_updated_at before update on public.payments for each
 -- RLS: bot uses service-role key only on trusted Railway backend. Never expose this key in client code.
 alter table public.members enable row level security;
 alter table public.links enable row level security;
+alter table public.dashboard_pins enable row level security;
 alter table public.bot_settings enable row level security;
 alter table public.broadcast_chats enable row level security;
 alter table public.broadcast_logs enable row level security;
@@ -270,6 +282,7 @@ grant usage on schema public to service_role;
 grant all privileges on table
   public.members,
   public.links,
+  public.dashboard_pins,
   public.bot_settings,
   public.broadcast_chats,
   public.broadcast_logs,
