@@ -5,6 +5,7 @@ grant select, insert, update, delete on table public.members to service_role;
 grant all privileges on table
   public.members,
   public.links,
+  public.dashboard_pins,
   public.bot_settings,
   public.broadcast_chats,
   public.broadcast_logs,
