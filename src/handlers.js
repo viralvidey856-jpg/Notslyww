@@ -335,17 +335,35 @@ async function showVipMarket(ctx){
   [btn('Kembali ke dashboard','menu:home')]
  ]));
 }
-async function showVipListings(ctx){
- const {data,error}=await db.from('vip_group_listings').select('id,title,description,price_amount,max_members,member_count,reserved_count,status,group_chat_id').eq('status','approved').order('created_at',{ascending:false});
+async function showVipListings(ctx,page=0){
+ // Hanya listing yang sudah disetujui admin yang boleh tampil di katalog publik.
+ const {data,error}=await db.from('vip_group_listings')
+  .select('id,title,description,price_amount,max_members,member_count,reserved_count,status,group_chat_id')
+  .eq('status','approved').order('created_at',{ascending:false});
  if(error)throw error;
- const rows=[];
- for(const p of data||[]){
-  if(p.status==='sold'||(p.max_members>0&&Number(p.member_count)+Number(p.reserved_count||0)>=Number(p.max_members)))continue;
-  rows.push([btn(`${p.title} · ${money(p.price_amount)} · ${p.member_count}/${p.max_members||'∞'}`,'market:item:'+p.id)]);
+ const available=(data||[]).filter(p=>{
+  const max=Number(p.max_members||0);
+  const occupied=Number(p.member_count||0)+Number(p.reserved_count||0);
+  return p.status==='approved'&&(max<=0||occupied<max);
+ });
+ if(!available.length)return ctx.reply('👑 MARKETPLACE GROUP & CHANNEL VIP\n\nSaat ini belum ada Group/Channel VIP yang disetujui admin dan tersedia untuk dibeli.',Markup.inlineKeyboard([[btn('Kembali ke dashboard','menu:home')]]));
+ const pageSize=8,totalPages=Math.ceil(available.length/pageSize);
+ const currentPage=Math.min(Math.max(0,Number(page)||0),totalPages-1);
+ const items=available.slice(currentPage*pageSize,(currentPage+1)*pageSize);
+ const rows=items.map(p=>{
+  const max=Number(p.max_members||0),members=Number(p.member_count||0),reserved=Number(p.reserved_count||0);
+  const capacity=max>0?`${members+reserved}/${max}`:`${members+reserved}/∞`;
+  return [btn(`${p.title} · ${money(p.price_amount)} · ${capacity}`,'market:item:'+p.id)];
+ });
+ if(totalPages>1){
+  const nav=[];
+  if(currentPage>0)nav.push(btn('Sebelumnya','market:page:'+(currentPage-1)));
+  nav.push(btn(`${currentPage+1}/${totalPages}`,'market:page:'+currentPage));
+  if(currentPage<totalPages-1)nav.push(btn('Berikutnya','market:page:'+(currentPage+1)));
+  rows.push(nav);
  }
- if(!rows.length)return ctx.reply('👥 VIP Group masih kosong. Belum ada grup yang tersedia untuk dibeli.',Markup.inlineKeyboard([[btn('Kembali','menu:vip_group_market')]]));
- rows.push([btn('Kembali','menu:vip_group_market')]);
- return ctx.reply('🛍️ GROUP VIP TERSEDIA\nPilih grup untuk melihat detail, jumlah anggota/slot, harga, dan membeli.',Markup.inlineKeyboard(rows));
+ rows.push([btn('Kembali ke dashboard','menu:home')]);
+ return ctx.reply(`👑 MARKETPLACE GROUP & CHANNEL VIP\n\nTersedia ${available.length} produk yang sudah disetujui admin.\nPilih produk untuk melihat detail dan membeli.\n\nHalaman ${currentPage+1}/${totalPages}`,Markup.inlineKeyboard(rows));
 }
 async function showVipListing(ctx,id){
  const p=await result(db.from('vip_group_listings').select('*').eq('id',id).maybeSingle());
@@ -484,6 +502,7 @@ function register(bot){
  });
  bot.command('admin',async ctx=>{if(!ADMIN(ctx.from.id))return ctx.reply('Akses admin ditolak.');await ctx.reply('Panel Admin',adminMenu());});
  bot.command('id',ctx=>ctx.reply(`Telegram ID: ${ctx.from.id}`));
+ bot.command('vip',async ctx=>showVipListings(ctx));
  bot.on('message',async (ctx,next)=>{const shared=ctx.message.chat_shared;if(!shared)return next();const state=sessions.get(ctx.from.id);if(!state||state.flow!=='chat_register'||Number(shared.request_id)!==Number(state.requestId))return;try{const chat=await ctx.telegram.getChat(shared.chat_id);const me=ctx.botInfo?.id||(await ctx.telegram.getMe()).id;const member=await ctx.telegram.getChatMember(chat.id,me);if(!['administrator','creator'].includes(member.status)){await ctx.reply('Maaf, bot belum menjadi admin di chat tersebut. Tambahkan bot sebagai admin lalu pilih kembali.',Markup.removeKeyboard());sessions.delete(ctx.from.id);return;}const actualKind=chat.type==='channel'?'channel':'group';if(actualKind!==state.kind){await ctx.reply('Jenis chat tidak sesuai. Silakan pilih '+(state.kind==='group'?'grup':'channel')+' yang benar.',Markup.removeKeyboard());return;}const {error}=await db.from('user_managed_chats').upsert({telegram_id:ctx.from.id,chat_id:String(chat.id),chat_type:actualKind,title:chat.title||chat.username||'Telegram Chat',username:chat.username||null,is_bot_admin:true,updated_at:new Date().toISOString()},{onConflict:'telegram_id,chat_id'});if(error)throw error;sessions.delete(ctx.from.id);await ctx.reply(`✅ ${actualKind==='group'?'Grup':'Channel'} berhasil disimpan.\nNama: ${chat.title||'-'}\nID: ${chat.id}\nStatus bot: Admin`,Markup.removeKeyboard());}catch(e){console.error('chat register failed',e);await ctx.reply('Chat gagal disimpan. Pastikan bot sudah menjadi admin dan coba lagi.',Markup.removeKeyboard());}});
 bot.on('text',async ctx=>{if(await handleText(ctx))return;if(!await requireMember(ctx))return;await ctx.reply('Gunakan menu dashboard.',menu());});
  bot.on(['photo','video','document'],async ctx=>{if(await handleMedia(ctx))return;if(!await requireMember(ctx))return;await ctx.reply('Media diterima.');});

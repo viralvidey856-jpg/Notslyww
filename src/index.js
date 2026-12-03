@@ -6,6 +6,11 @@ const {db}=require('./db');
 const cashi=require('./cashi');
 const bot=new Telegraf(cfg.token,{handlerTimeout:90000});
 register(bot);
+bot.telegram.setMyCommands([
+  {command:'start',description:'Mulai dan buka menu bot'},
+  {command:'vip',description:'Lihat Group/Channel VIP yang tersedia'},
+  {command:'id',description:'Lihat Telegram ID Anda'}
+]).catch(error=>console.error('Telegram command menu setup failed:',error.message));
 bot.on('my_chat_member',async ctx=>{try{const chat=ctx.chat;const status=ctx.update.my_chat_member.new_chat_member.status;const enabled=['administrator','creator'].includes(status);if(['group','supergroup','channel'].includes(chat.type)){await db.from('broadcast_chats').upsert({chat_id:chat.id,chat_type:chat.type,title:chat.title||'',username:chat.username||null,is_enabled:enabled},{onConflict:'chat_id'});}}catch(e){console.error('chat registration failed',e.message);}});
 bot.on('chat_member',async ctx=>{
  try{
