@@ -259,27 +259,39 @@ function linkContentLabel(type){
  if(value==='media'||value==='photo'||value==='video'||value==='document')return 'Media';
  return 'Teks';
 }
+function escapeHtml(value){
+ return String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+async function getPublicBotUsername(ctx){
+ const username=ctx.botInfo?.username||cfg.botUsername||(await ctx.telegram.getMe()).username;
+ if(!username)throw new Error('BOT_USERNAME belum tersedia. Isi BOT_USERNAME di environment Railway.');
+ return String(username).replace(/^@/,'');
+}
+async function linkListMessage(ctx,items,start,kind,currentPage,hasNext){
+ const username=await getPublicBotUsername(ctx);
+ const lines=items.map((l,i)=>`${start+i+1}. <a href="https://t.me/${username}?start=link_${encodeURIComponent(l.id)}">${escapeHtml(l.title||'Tanpa judul')}</a> · ${escapeHtml(linkContentLabel(l.content_type))}`);
+ const rows=[];
+ if(hasNext)rows.push([btn('➡️ Halaman berikutnya',`${kind}:page:${currentPage+1}`)]);
+ if(currentPage>0)rows.push([btn('⬅️ Halaman sebelumnya',`${kind}:page:${currentPage-1}`)]);
+ rows.push([btn('Kembali','menu:home')]);
+ const heading=kind==='links'?'🔗 All Link':'🏆 Top 10 Link';
+ const description=kind==='links'?'daftar link publik':'peringkat berdasarkan views';
+ const message=`${heading} · ${description} (halaman ${currentPage+1}):\n\n${lines.join('\n')||'Belum ada link.'}\n\nKlik judul link untuk membuka tugas atau kontennya.`;
+ return ctx.reply(message,{parse_mode:'HTML',...Markup.inlineKeyboard(rows)});
+}
 async function showPublicLinks(ctx,page=0){
  const pageSize=15,currentPage=Math.max(0,Number(page)||0),start=currentPage*pageSize;
  const {data,error}=await db.from('links').select('id,title,content_type').eq('is_active',true).order('created_at',{ascending:false}).range(start,start+pageSize);
  if(error)throw error;
  const items=(data||[]).slice(0,pageSize);
- const rows=items.map((l,i)=>[btn(`${start+i+1}. ${l.title} · ${linkContentLabel(l.content_type)}`,'userlink:'+l.id)]);
- if((data||[]).length>pageSize)rows.push([btn('➡️ Halaman berikutnya','links:page:'+(currentPage+1))]);
- if(currentPage>0)rows.push([btn('⬅️ Halaman sebelumnya','links:page:'+(currentPage-1))]);
- rows.push([btn('Kembali','menu:home')]);
- return ctx.reply('🔗 All Link · daftar link publik (halaman '+(currentPage+1)+'):\nPilih judul link untuk membuka tugas atau kontennya.',Markup.inlineKeyboard(rows.length?rows:[[btn('Belum ada link','menu:home')]]));
+ return linkListMessage(ctx,items,start,'links',currentPage,(data||[]).length>pageSize);
 }
 async function showTopLinks(ctx,page=0){
- const pageSize=15,currentPage=Math.max(0,Number(page)||0),start=currentPage*pageSize;
+ const pageSize=10,currentPage=Math.max(0,Number(page)||0),start=currentPage*pageSize;
  const {data,error}=await db.from('links').select('id,title,content_type,view_count').eq('is_active',true).order('view_count',{ascending:false}).order('created_at',{ascending:false}).range(start,start+pageSize);
  if(error)throw error;
  const items=(data||[]).slice(0,pageSize);
- const rows=items.map((l,i)=>[btn(`${start+i+1}. ${l.title} · ${linkContentLabel(l.content_type)}`,'userlink:'+l.id)]);
- if((data||[]).length>pageSize)rows.push([btn('➡️ Halaman berikutnya','top:page:'+(currentPage+1))]);
- if(currentPage>0)rows.push([btn('⬅️ Halaman sebelumnya','top:page:'+(currentPage-1))]);
- rows.push([btn('Kembali','menu:home')]);
- return ctx.reply('🏆 Top 10 Link · peringkat berdasarkan views (halaman '+(currentPage+1)+'):\nPilih judul link untuk membuka tugas atau kontennya.',Markup.inlineKeyboard(rows.length?rows:[[btn('Belum ada link','menu:home')]]));
+ return linkListMessage(ctx,items,start,'top',currentPage,(data||[]).length>pageSize);
 }
 async function showUserLinks(ctx,page){const start=page*15;const {data,error}=await db.from('links').select('id,title,content_type').eq('owner_id',ctx.from.id).order('created_at',{ascending:false}).range(start,start+15);if(error)throw error;const rows=(data||[]).slice(0,15).map(l=>[btn(`${l.title} · ${l.content_type}`,'myLink:'+l.id)]);if((data||[]).length>15)rows.push([btn('➕ Berikutnya','mylinks:page:'+(page+1))]);if(page>0)rows.push([btn('⬅️ Sebelumnya','mylinks:page:'+(page-1))]);rows.push([btn('Kembali','menu:profile')]);return ctx.reply('Link Anda (halaman '+(page+1)+'):',Markup.inlineKeyboard(rows.length?rows:[[btn('Belum ada link','menu:home')]]));}
 async function showSocialUnlock(ctx,l){
