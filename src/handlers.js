@@ -309,8 +309,18 @@ async function settleVipPayment(orderId,providerData,ctx){
  if(!payment||payment.status==='paid')return {ok:payment?.status==='paid',already:true};
  if(!['vip_package','vip_product','vip_group'].includes(payment.product_type))return {ok:false};
  const remoteOrder=providerData.order_id||providerData.orderId;if(remoteOrder&&String(remoteOrder)!==String(orderId))return {ok:false,mismatch:true};
- const amount=Number(providerData.amount);const lower=Number(payment.base_amount);const upper=lower+Math.ceil(lower*0.007)+2;
- if(!Number.isFinite(amount)||amount<lower||amount>upper){await logEvent(payment.telegram_id,'payment_amount_mismatch',{order_id:orderId,expected_min:lower,expected_max:upper,received:providerData.amount});return {ok:false,mismatch:true};}
+ // Cashi may expose the gross buyer payment or the net amount after its fee.
+ const amountFields=['amount','total_amount','paid_amount','gross_amount','received_amount','net_amount'];
+ const amountField=amountFields.find(key=>providerData?.[key]!==undefined&&providerData?.[key]!==null&&providerData?.[key]!=='');
+ const amount=amountField?Number(providerData[amountField]):NaN;
+ const lower=Number(payment.base_amount);
+ const feeTolerance=Math.ceil(lower*0.007)+2;
+ const minAccepted=lower-feeTolerance;
+ const maxAccepted=lower+feeTolerance;
+ if(!Number.isFinite(amount)||amount<minAccepted||amount>maxAccepted){
+   await logEvent(payment.telegram_id,'payment_amount_mismatch',{order_id:orderId,expected_min:minAccepted,expected_max:maxAccepted,base_amount:lower,received:amountField?providerData[amountField]:null,amount_field:amountField||null});
+   return {ok:false,mismatch:true};
+ }
  const {data,error}=await db.rpc('settle_cashi_payment',{p_order_id:String(orderId),p_amount:Math.round(amount),p_provider_payload:providerData});
  if(error)throw error;
  return data||{ok:false};
@@ -385,7 +395,9 @@ async function createVipGroupPayment(ctx,id){
  try{
   const gateway=await cashi.createOrder({amount:p.price_amount,orderId,channel:cfg.cashiChannel||undefined});
   const safe={...gateway};delete safe.qrUrl;
-  await result(db.from('payments').update({provider_reference:String(gateway.orderId||orderId),provider_payload:safe,expires_at:gateway.expires_at&&gateway.expires_at!=='0'?gateway.expires_at:null}).eq('id',payment.id));
+  const gatewayFee=Number(gateway.fee||0);
+  const feeAmount=gatewayFee>0&&gatewayFee<100?Math.round(Number(p.price_amount)*gatewayFee/100):Math.max(0,Math.round(gatewayFee));
+  await result(db.from('payments').update({fee_amount:feeAmount,total_amount:Number(gateway.amount||p.price_amount),provider_reference:String(gateway.orderId||orderId),provider_payload:safe,expires_at:gateway.expires_at&&gateway.expires_at!=='0'?gateway.expires_at:null}).eq('id',payment.id));
   let hasQr=false;
   if(typeof gateway.qrUrl==='string'&&gateway.qrUrl.startsWith('data:image/')){await ctx.replyWithPhoto({source:Buffer.from(gateway.qrUrl.split(',')[1],'base64')},{caption:`Pembelian ${p.title}\nHarga: ${money(p.price_amount)}\nOrder: ${orderId}\nScan QRIS untuk membayar.`});hasQr=true;}
   if(gateway.checkout_url)await ctx.reply('Buka halaman pembayaran Cashi:',Markup.inlineKeyboard([[Markup.button.url('💳 Bayar QRIS',gateway.checkout_url)]]));
