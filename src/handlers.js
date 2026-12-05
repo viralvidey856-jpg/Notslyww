@@ -143,7 +143,7 @@ async function finishCreate(ctx){const s=sessions.get(ctx.from.id);if(!s?.items?
 async function createLink(ctx){const s=sessions.get(ctx.from.id);const settings=await getSettings().catch(()=>({}));const defaultPrice=Number(settings.direct_unlock_price||3000);const payload={owner_id:ctx.from.id,title:s.title||'Link baru',content:s.items,content_type:s.items.some(x=>x.kind!=='text')?(s.items.some(x=>x.kind==='text')?'media_text':'media'):'text',required_groups:[],required_channels:[],required_socials:[],required_shares:0,direct_unlock_price:defaultPrice,auto_delete_hours:24,auto_delete_media:true};const l=await result(db.from('links').insert(payload).select().single());sessions.set(ctx.from.id,{flow:'create',step:'panel',linkId:l.id});const share=cfg.botUsername?`https://t.me/${cfg.botUsername}?start=link_${l.id}`:`Link ID: ${l.id} (atur BOT_USERNAME untuk membuat link share)`;await ctx.reply(`Sub Unlock berhasil dibuat.\nJudul: ${l.title}\nLink: ${share}\n\nSilakan atur syarat join, password, dan expired.`,Markup.inlineKeyboard([[btn('Pengaturan link','link:settings:'+l.id)],[btn('Kembali ke dashboard','menu:home')]]));}
 async function showAccessOptions(ctx,l){
  const settings=await getSettings().catch(()=>({}));const price=Number(settings.direct_unlock_price||3000);
- const member=await getMember(ctx.from.id);const rows=[[btn('Lanjut dengan teks','unlock:tasks:'+l.id)]];if(Number(member?.free_unlocks||0)>0)rows.push([btn(`🎁 Gunakan free unlock (${member.free_unlocks})`,'unlock:free:'+l.id)]);rows.push([btn(`Langsung akses · Rp${price.toLocaleString('id-ID')}`,'unlock:pay:'+l.id)],[btn('Kembali','menu:home')]);
+ const rows=[[btn('Lanjutkan dan selesaikan tugas','unlock:tasks:'+l.id)],[btn(`Langsung akses berbayar · Rp${price.toLocaleString('id-ID')}`,'unlock:pay:'+l.id)],[btn('Kembali','menu:home')]];
  return ctx.reply(`🔐 ${l.title}\n\nPilih cara membuka konten:\n📝 Lanjut dengan teks: selesaikan tugas yang diminta pembuat link.\n⚡ Langsung akses: bayar Rp${price.toLocaleString('id-ID')} menggunakan saldo atau Cashi/QRIS.`,Markup.inlineKeyboard(rows));
 }
 async function getTaskProgress(userId,linkId){
@@ -190,24 +190,44 @@ async function showShareTask(ctx,l){
  return ctx.reply(`📤 TUGAS SHARE\n\nProgres seluruh tugas: ${summary.done}/${summary.total}\nProgres share: ${done}/${need} orang\n\nBagikan tautan berikut. Seseorang dihitung setelah membuka bot melalui tautan dan menekan Start.`,Markup.inlineKeyboard([[Markup.button.url('📨 Bagikan link',`https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent('Buka link ini melalui bot Telegram')}`)],[btn('🔄 Periksa progres','unlock:sharecheck:'+l.id)],[btn('Kembali','menu:home')]]));
 }
 async function openLink(ctx,id){
- const l=await result(db.from('links').select('*').eq('id',id).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak ditemukan atau sudah dihapus.');
+ const l=await result(db.from('links').select('*').eq('id',id).eq('is_active',true).maybeSingle());
+ if(!l)return ctx.reply('Link tidak ditemukan atau sudah dihapus.');
  if(l.expires_at&&new Date(l.expires_at)<new Date())return ctx.reply('Link ini sudah expired.');
  if(Number(l.owner_id)===Number(ctx.from.id))return deliverLink(ctx,l);
- const m=await getMember(ctx.from.id);const vip=Boolean(m?.vip_until&&new Date(m.vip_until)>new Date()&&m.status==='vip');
+
+ const m=await getMember(ctx.from.id);
+ const vip=Boolean(m?.vip_until&&new Date(m.vip_until)>new Date()&&m.status==='vip');
  let existing=await result(db.from('link_access_grants').select('id,unlock_method').eq('telegram_id',ctx.from.id).eq('link_id',l.id).maybeSingle()).catch(()=>null);
- if(existing&&existing.unlock_method==='vip'&&!vip){await db.from('link_access_grants').delete().eq('id',existing.id);existing=null;}
- if(existing)return deliverLink(ctx,l);
+
+ // VIP grant tidak boleh tetap berlaku setelah masa VIP berakhir.
+ if(existing&&existing.unlock_method==='vip'&&!vip){
+   await db.from('link_access_grants').delete().eq('id',existing.id);
+   existing=null;
+ }
+
+ // Akses yang sudah sah melalui tugas atau pembayaran tetap dapat digunakan.
+ if(existing&&(['tasks','wallet','cashi'].includes(String(existing.unlock_method||'').toLowerCase())||(existing.unlock_method==='vip'&&vip))){
+   return deliverLink(ctx,l);
+ }
+
+ // VIP aktif melewati seluruh tugas, tetapi setiap link tetap memakai satu kuota VIP.
  if(vip){
    const quota=await result(db.rpc('consume_vip_unlock',{p_telegram_id:ctx.from.id,p_link_id:l.id}));
-   if(quota?.ok){await ctx.reply(`👑 VIP PASS berhasil membuka link.\nSisa kuota: ${quota.remaining}/${quota.total}`);return deliverLink(ctx,l);}
-   if(quota?.reason==='quota_empty')return ctx.reply('Kuota VIP Anda sudah habis. Silakan upgrade VIP Pass atau gunakan pilihan akses lainnya.',Markup.inlineKeyboard([[btn('Upgrade VIP Pass','menu:vip_pass')],[btn('Kembali','menu:home')]]));
- } else {
-   const daily=await result(db.rpc('claim_regular_daily_open',{p_telegram_id:ctx.from.id,p_link_id:l.id}));
-   if(daily?.ok){await ctx.reply(`🍀 Kesempatan gratis berhasil digunakan.\nKuota harian: ${daily.remaining}/${daily.limit}`);return deliverLink(ctx,l);}
-   if(daily?.reason==='daily_limit')return ctx.reply(`⛔ Batas gratis harian Anda sudah tercapai (${daily.limit} link). Silakan coba lagi besok atau upgrade ke VIP Pass.`,Markup.inlineKeyboard([[btn('Upgrade VIP Pass','menu:vip_pass')],[btn('Kembali','menu:home')]]));
+   if(quota?.ok){
+     if(!quota.already_unlocked)await ctx.reply(`👑 VIP PASS aktif. Link berhasil dibuka tanpa tugas.\nSisa kuota: ${quota.remaining}/${quota.total}`);
+     return deliverLink(ctx,l);
+   }
+   if(quota?.reason==='quota_empty'){
+     return ctx.reply('⛔ Kuota VIP Pass Anda sudah habis. Bot tidak akan mengalihkan Anda ke kuota gratis. Silakan tambah kuota atau perpanjang VIP Pass.',Markup.inlineKeyboard([[btn('Tambah / Perpanjang VIP Pass','menu:vip_pass')],[btn('Kembali','menu:home')]]));
+   }
+   return ctx.reply('Kuota VIP belum dapat diverifikasi. Konten tidak dikirim agar kuota tidak terpakai secara keliru. Silakan coba kembali beberapa saat lagi.');
  }
- return showAccessOptions(ctx,l);
+
+ // Pengguna non-VIP wajib menyelesaikan seluruh tugas pemilik link.
+ // Tidak ada klaim kuota gratis harian otomatis sebelum tugas selesai.
+ return continueTaskUnlock(ctx,l);
 }
+
 async function startDirectPayment(ctx,l,method){
  const settings=await getSettings().catch(()=>({}));const price=Number(settings.direct_unlock_price||3000);
  if(method==='wallet'){
@@ -497,13 +517,17 @@ function register(bot){
              await ctx.telegram.sendMessage(sharer,`📈 Link share dibuka. Progres: ${count.count||0}`).catch(()=>{});
            }
          }
-         if(!await verify(ctx))return;
+         const member=await getMember(ctx.from.id);
+         const activeVip=Boolean(member?.vip_until&&new Date(member.vip_until)>new Date()&&member.status==='vip');
+         if(!activeVip&&!await verify(ctx))return;
          return await openLink(ctx,linkId);
        }
      }
      if(payload.startsWith('link_')){
        const id=payload.slice(5);
-       if(!await verify(ctx)){sessions.set(ctx.from.id,{flow:'pending_link',linkId:id});return;}
+       const member=await getMember(ctx.from.id);
+       const activeVip=Boolean(member?.vip_until&&new Date(member.vip_until)>new Date()&&member.status==='vip');
+       if(!activeVip&&!await verify(ctx)){sessions.set(ctx.from.id,{flow:'pending_link',linkId:id});return;}
        return await openLink(ctx,id);
      }
      if(!await verify(ctx))return;
@@ -577,7 +601,7 @@ bot.action('menu:home',async ctx=>{await ctx.answerCbQuery('⏳ Memproses...');i
  bot.action(/^myLink:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('⏳ Memproses...');if(!await requireMember(ctx))return;return showCreatePanel(ctx,ctx.match[1]);});
  bot.action(/^unlock:tasks:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Membuka tugas...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');return continueTaskUnlock(ctx,l);});
  bot.action(/^unlock:pay:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('⏳ Memproses...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');const settings=await getSettings().catch(()=>({}));const price=Number(settings.direct_unlock_price||3000);return ctx.reply(`⚡ Langsung akses ${l.title}\nHarga: Rp${price.toLocaleString('id-ID')}\nPilih metode pembayaran:`,Markup.inlineKeyboard([[btn('Gunakan Saldo','unlock:wallet:'+l.id)],[btn('Bayar Cashi / QRIS','unlock:cashi:'+l.id)],[btn('Kembali','userlink:'+l.id)]]));});
- bot.action(/^unlock:free:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Menggunakan free unlock...');const claimed=await result(db.rpc('claim_free_unlock',{p_telegram_id:ctx.from.id,p_link_id:ctx.match[1]}));if(!claimed?.ok){if(claimed?.reason==='no_free_unlock')return ctx.reply('Free unlock Anda sudah habis.');return ctx.reply('Free unlock tidak dapat digunakan.');}const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');await ctx.reply(`🎁 Free unlock berhasil digunakan. Sisa: ${claimed.remaining||0}`);return deliverLink(ctx,l);});
+ bot.action(/^unlock:free:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Memeriksa tugas...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');return continueTaskUnlock(ctx,l);});
  bot.action(/^unlock:wallet:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Memproses saldo...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');return startDirectPayment(ctx,l,'wallet');});
  bot.action(/^unlock:cashi:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Membuat pembayaran...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');return startDirectPayment(ctx,l,'cashi');});
  bot.action(/^unlock:sharecheck:([0-9a-f-]+)$/i,async ctx=>{await ctx.answerCbQuery('Memeriksa progres...');const l=await result(db.from('links').select('*').eq('id',ctx.match[1]).eq('is_active',true).maybeSingle());if(!l)return ctx.reply('Link tidak tersedia.');return showShareTask(ctx,l);});
