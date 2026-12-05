@@ -269,14 +269,20 @@ async function getPublicBotUsername(ctx){
 }
 async function linkListMessage(ctx,items,start,kind,currentPage,hasNext){
  const username=await getPublicBotUsername(ctx);
- const lines=items.map((l,i)=>`${start+i+1}. <a href="https://t.me/${username}?start=link_${encodeURIComponent(l.id)}">${escapeHtml(l.title||'Tanpa judul')}</a> · ${escapeHtml(linkContentLabel(l.content_type))}`);
+ // Tampilkan daftar sebagai teks bernomor; hanya judul yang menjadi hyperlink.
+ const lines=items.map((l,i)=>{
+  const number=start+i+1;
+  const title=`<a href="https://t.me/${username}?start=link_${encodeURIComponent(l.id)}">${escapeHtml(l.title||'Tanpa judul')}</a>`;
+  if(kind==='top')return `${number}. ${title}  <i>👁 ${Number(l.view_count||0).toLocaleString('id-ID')} views</i>`;
+  return `${number}. ${title}`;
+ });
  const rows=[];
  if(hasNext)rows.push([btn('➡️ Halaman berikutnya',`${kind}:page:${currentPage+1}`)]);
  if(currentPage>0)rows.push([btn('⬅️ Halaman sebelumnya',`${kind}:page:${currentPage-1}`)]);
  rows.push([btn('Kembali','menu:home')]);
- const heading=kind==='links'?'🔗 All Link':'🏆 Top 10 Link';
- const description=kind==='links'?'daftar link publik':'peringkat berdasarkan views';
- const message=`${heading} · ${description} (halaman ${currentPage+1}):\n\n${lines.join('\n')||'Belum ada link.'}\n\nKlik judul link untuk membuka tugas atau kontennya.`;
+ const heading=kind==='links'?'🔗 ALL LINK':'🏆 TOP 10 LINK';
+ const description=kind==='links'?'Daftar semua link publik':'Diurutkan berdasarkan jumlah views';
+ const message=`<b>${heading}</b>\n<i>${description}</i>\n\n${lines.join('\n')||'Belum ada link.'}\n\n<i>Tekan judul link untuk membuka.</i>`;
  return ctx.reply(message,{parse_mode:'HTML',...Markup.inlineKeyboard(rows)});
 }
 async function showPublicLinks(ctx,page=0){
