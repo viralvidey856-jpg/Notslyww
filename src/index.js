@@ -2,10 +2,18 @@ const {Telegraf}=require('telegraf');
 const http=require('http');
 const cfg=require('./config');
 const {register,settleVipPayment,settleUnlockPayment,deliverLink}=require('./handlers');
-const {db}=require('./db');
+const {db,recordBotError}=require('./db');
 const cashi=require('./cashi');
 const bot=new Telegraf(cfg.token,{handlerTimeout:90000});
 register(bot);
+bot.catch(async(error,ctx)=>{
+  console.error('Unhandled Telegram update error:',error);
+  await recordBotError('telegram_update',error,{updateType:ctx?.updateType,fromId:ctx?.from?.id,chatId:ctx?.chat?.id}).catch(()=>{});
+  if(ctx?.callbackQuery) await ctx.answerCbQuery('Terjadi error. Admin sudah dapat log-nya.').catch(()=>{});
+});
+process.on('unhandledRejection',(error)=>{console.error('Unhandled promise rejection:',error);recordBotError('unhandled_rejection',error).catch(()=>{});});
+process.on('uncaughtException',(error)=>{console.error('Uncaught exception:',error);recordBotError('uncaught_exception',error).finally(()=>process.exit(1));});
+
 bot.telegram.setMyCommands([
   {command:'start',description:'Mulai dan buka menu bot'},
   {command:'vip',description:'Lihat Group/Channel VIP yang tersedia'},
@@ -76,7 +84,7 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
   const {error}=await db.from('members').select('telegram_id').limit(1);
-  if(error) console.warn('Supabase check failed. Run sql/schema.sql first:',error.message);
+  if(error){console.warn('Supabase check failed. Run sql/schema.sql first:',error.message);await recordBotError('startup_supabase_check',error).catch(()=>{});}
   try {
     // Long polling requires exactly one running process for this bot token.
     await bot.launch({allowedUpdates:['message','callback_query','my_chat_member','chat_member','pre_checkout_query']});
