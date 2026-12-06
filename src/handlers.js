@@ -398,9 +398,26 @@ async function settleUnlockPayment(orderId,providerData){
  const order=await result(db.from('unlock_orders').select('*').eq('order_id',orderId).maybeSingle());
  if(!order)return {ok:false,not_found:true};
  if(order.status==='paid')return {ok:true,already:true,telegram_id:order.telegram_id,link_id:order.link_id};
- const remoteOrder=providerData.order_id||providerData.orderId;if(remoteOrder&&String(remoteOrder)!==String(orderId))return {ok:false,mismatch:true};
- const amount=Number(providerData.amount);if(!Number.isFinite(amount))return {ok:false,mismatch:true};
- const {data,error}=await db.rpc('settle_unlock_cashi',{p_order_id:String(orderId),p_amount:Math.round(amount),p_provider_payload:providerData});
+ // Cashi's status response can expose the paid value under different field names.
+ // Prefer the actual paid/gross value when present; support net settlement values too.
+ const remoteOrder=providerData?.order_id||providerData?.orderId||providerData?.data?.order_id||providerData?.data?.orderId;
+ if(remoteOrder&&String(remoteOrder)!==String(orderId))return {ok:false,mismatch:true};
+ const source=providerData?.data&&typeof providerData.data==='object'?{...providerData,...providerData.data}:providerData;
+ const amountFields=['amount','total_amount','paid_amount','gross_amount','received_amount','net_amount'];
+ const amountField=amountFields.find(key=>source?.[key]!==undefined&&source?.[key]!==null&&source?.[key]!=='');
+ const amount=amountField?Number(source[amountField]):NaN;
+ const base=Number(order.amount);
+ const tolerance=Math.ceil(base*0.007)+2;
+ if(!Number.isFinite(amount)||!Number.isFinite(base)||amount<base-tolerance||amount>base+tolerance){
+   await logEvent(order.telegram_id,'unlock_payment_amount_mismatch',{
+     order_id:orderId,expected_min:base-tolerance,expected_max:base+tolerance,
+     received:amountField?source[amountField]:null,amount_field:amountField||null
+   });
+   return {ok:false,mismatch:true};
+ }
+ const {data,error}=await db.rpc('settle_unlock_cashi',{
+   p_order_id:String(orderId),p_amount:Math.round(amount),p_provider_payload:providerData
+ });
  if(error)throw error;
  return {...(data||{ok:false}),telegram_id:order.telegram_id,link_id:order.link_id};
 }
