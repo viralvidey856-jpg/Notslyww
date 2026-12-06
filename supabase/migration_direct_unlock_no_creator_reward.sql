@@ -2,33 +2,82 @@
 -- Link owners earn money only from approved VIP Group sales.
 begin;
 
-create or replace function public.settle_unlock_cashi(p_order_id text,p_amount bigint,p_provider_payload jsonb)
-returns jsonb language plpgsql security definer set search_path=public as $$
-declare o public.unlock_orders%rowtype; l public.links%rowtype;
+create or replace function public.settle_unlock_cashi(
+  p_order_id text,
+  p_amount bigint,
+  p_provider_payload jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  o public.unlock_orders%rowtype;
+  l public.links%rowtype;
+  v_tolerance bigint;
 begin
-  select * into o from public.unlock_orders where order_id=p_order_id for update;
-  if not found then return jsonb_build_object('ok',false,'not_found',true); end if;
-  if o.status='paid' then
-    return jsonb_build_object('ok',true,'already',true,'telegram_id',o.telegram_id,'link_id',o.link_id);
+  select * into o
+  from public.unlock_orders
+  where order_id = p_order_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'not_found', true);
   end if;
-  if o.status<>'pending' then return jsonb_build_object('ok',false,'status',o.status); end if;
-  if p_amount<o.amount or p_amount>o.amount+ceil(o.amount*0.007)+2 then
-    return jsonb_build_object('ok',false,'mismatch',true,'expected',o.amount,'received',p_amount);
+
+  if o.status = 'paid' then
+    return jsonb_build_object(
+      'ok', true, 'already', true,
+      'telegram_id', o.telegram_id, 'link_id', o.link_id
+    );
   end if;
-  select * into l from public.links where id=o.link_id;
-  if not found then return jsonb_build_object('ok',false,'reason','link_not_found'); end if;
+
+  if o.status <> 'pending' then
+    return jsonb_build_object('ok', false, 'status', o.status);
+  end if;
+
+  -- Accept gross amount or net settlement after the documented 0.7% fee,
+  -- with a small rounding tolerance. Never accept a materially different sum.
+  v_tolerance := ceil(o.amount * 0.007)::bigint + 2;
+  if p_amount < o.amount - v_tolerance
+     or p_amount > o.amount + v_tolerance then
+    return jsonb_build_object(
+      'ok', false, 'mismatch', true,
+      'expected_min', o.amount - v_tolerance,
+      'expected_max', o.amount + v_tolerance,
+      'expected', o.amount,
+      'received', p_amount
+    );
+  end if;
+
+  select * into l from public.links where id = o.link_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'link_not_found');
+  end if;
 
   update public.unlock_orders
-    set status='paid',paid_at=now(),provider_payload=coalesce(p_provider_payload,'{}'::jsonb)
-    where id=o.id;
+  set status = 'paid',
+      paid_at = now(),
+      provider_payload = coalesce(p_provider_payload, '{}'::jsonb)
+  where id = o.id;
 
-  insert into public.link_access_grants(telegram_id,link_id,unlock_method,paid_amount)
-    values(o.telegram_id,o.link_id,'cashi',p_amount)
-    on conflict(telegram_id,link_id) do nothing;
+  insert into public.link_access_grants(
+    telegram_id, link_id, unlock_method, paid_amount
+  )
+  values(o.telegram_id, o.link_id, 'cashi', p_amount)
+  on conflict(telegram_id, link_id) do nothing;
 
-  -- Intentionally no creator_reward or seller balance credit for direct link unlock.
-  return jsonb_build_object('ok',true,'telegram_id',o.telegram_id,'link_id',o.link_id);
-end; $$;
+  return jsonb_build_object(
+    'ok', true,
+    'telegram_id', o.telegram_id,
+    'link_id', o.link_id,
+    'expected_amount', o.amount,
+    'received_amount', p_amount
+  );
+end;
+$$;
+
 
 create or replace function public.wallet_unlock_link(p_telegram_id bigint,p_link_id uuid,p_amount bigint,p_order_id text)
 returns jsonb language plpgsql security definer set search_path=public as $$
